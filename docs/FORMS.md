@@ -42,6 +42,35 @@ The embed script (`/api/f/embed.js`) renders the matching `type` / `inputmode` /
 friendly client-side errors before the request is sent. The API still validates and
 normalizes every accepted submission.
 
+## Show if / Required if
+
+Each field can be shown or marked required only when other fields match one or more
+conditions (all conditions on a field must pass). Operators:
+
+| Operator (stored value) | Builder label |
+|---|---|
+| `equals` | equals |
+| `not_equals` | does not equal |
+| `includes` | includes |
+| `is_truthy` | is filled in |
+| `is_falsy` | is empty |
+| `gt` | is greater than |
+| `gte` | is at least |
+| `lt` | is less than |
+| `lte` | is at most |
+
+Numeric operators (`gt`, `gte`, `lt`, `lte`) parse both the answer and the comparison
+value as numbers. An empty or non-numeric answer fails the condition. Existing
+operator values are unchanged, so forms saved before these labels/operators still
+load.
+
+Example: a **Guest names** field with Show if `guest_count` is greater than `1`.
+Hidden fields are not validated or stored on submit. Required-if is evaluated the
+same way, only for visible fields.
+
+When the source field is a dropdown, multiple choice, or checkboxes, the comparison
+value is a list of that field's options. For numeric comparisons (or a number
+source field) the value is a number input.
 
 ## New-submission notifications
 

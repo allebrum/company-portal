@@ -8,7 +8,6 @@ import type {
   FormField,
   FormsConfig,
   FormTurnstileInput,
-  FormFieldCondition,
   FormRow,
   FormSecurity,
   FormSubmissionRow,
@@ -31,7 +30,7 @@ import {
 import { env } from '../env.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { tenantEq, stampTenant } from '../tenancy/scope.js';
-import { normalizeTypedValue, validateNumber, validateTypedValue } from '@allebrum/shared';
+import { fieldIsRequired, fieldIsVisible, normalizeTypedValue, validateNumber, validateTypedValue } from '@allebrum/shared';
 import { currentTenantId } from '../tenancy/context.js';
 import { appendActivity } from './activity.js';
 import { loadKeyset } from './credentials.js';
@@ -82,53 +81,6 @@ function asFormSecurity(definition: FormDefinition): FormSecurity {
     captchaProvider: definition.security?.captchaProvider ?? null,
     honeypotFieldName: definition.security?.honeypotFieldName ?? 'company_website',
   };
-}
-
-function asComparableValue(value: unknown): string {
-  if (Array.isArray(value)) return value.map((v) => String(v)).join('|');
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'number') return String(value);
-  if (value == null) return '';
-  return String(value).trim();
-}
-
-function evaluateCondition(condition: FormFieldCondition, answers: Record<string, unknown>): boolean {
-  const left = answers[condition.fieldId];
-  const right = condition.value;
-
-  switch (condition.operator) {
-    case 'is_truthy':
-      if (Array.isArray(left)) return left.length > 0;
-      if (typeof left === 'string') return left.trim().length > 0;
-      return !!left;
-    case 'is_falsy':
-      if (Array.isArray(left)) return left.length === 0;
-      if (typeof left === 'string') return left.trim().length === 0;
-      return !left;
-    case 'includes': {
-      if (Array.isArray(left)) return left.map((v) => String(v)).includes(String(right ?? ''));
-      return asComparableValue(left).includes(String(right ?? ''));
-    }
-    case 'not_equals':
-      return asComparableValue(left) !== asComparableValue(right);
-    case 'equals':
-    default:
-      return asComparableValue(left) === asComparableValue(right);
-  }
-}
-
-function evaluateConditions(conditions: FormFieldCondition[] | undefined, answers: Record<string, unknown>): boolean {
-  if (!conditions || conditions.length === 0) return false;
-  return conditions.every((c) => evaluateCondition(c, answers));
-}
-
-function fieldIsVisible(field: FormField, answers: Record<string, unknown>): boolean {
-  if (!field.showWhen || field.showWhen.length === 0) return true;
-  return evaluateConditions(field.showWhen, answers);
-}
-
-function fieldIsRequired(field: FormField, answers: Record<string, unknown>): boolean {
-  return !!field.required || evaluateConditions(field.requiredWhen, answers);
 }
 
 function hostFromOriginOrReferer(value: string | null): string | null {
