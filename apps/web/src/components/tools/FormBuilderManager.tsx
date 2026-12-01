@@ -18,18 +18,23 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  CONDITION_OPERATOR_LABELS,
   DEFAULT_FORM_NOTIFICATIONS,
   DEFAULT_MAX_SUBMISSIONS_PER_HOUR,
   DEFAULT_MAX_SUBMISSIONS_PER_IP_PER_HOUR,
   DEFAULT_RESET_LABEL,
   DEFAULT_RESUBMIT_WINDOW_HOURS,
   FIELD_PRESETS,
+  FORM_CONDITION_OPERATORS,
   isSafeRedirectUrl,
   FIELD_TYPE_GROUPS,
   FIELD_TYPE_LABELS,
+  conditionOperatorNeedsValue,
   defaultAutocomplete,
   ensureFieldKeys,
   fieldIdError,
+  fieldIsRequired,
+  fieldIsVisible,
   findFieldByKey,
   formatPhoneUS,
   htmlInputMode,
@@ -74,8 +79,6 @@ import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { relativeFromIso } from '@/lib/formatters';
 
 const FIELD_TYPES: FormFieldType[] = FIELD_TYPE_GROUPS.flatMap((g) => g.types);
-const OPERATORS = ['equals', 'not_equals', 'includes', 'is_truthy', 'is_falsy'] as const;
-
 type Props = {
   clientId?: string | null;
   projectId?: string | null;
@@ -95,12 +98,12 @@ function normalizeOptionValue(label: string): string {
 }
 
 function newField(type: FormFieldType, existingIds: string[] = []): FormField {
-  const baseId = type === 'phone' ? 'phone' : type === 'url' ? 'url' : type === 'date' ? 'date' : type === 'email' ? 'email' : 'fld';
+  const baseId = type === 'phone' ? 'phone' : type === 'url' ? 'url' : type === 'date' ? 'date' : type === 'email' ? 'email' : type === 'number' ? 'number' : 'fld';
   const id = uniqueFieldId(baseId === 'fld' ? `fld_${Math.random().toString(36).slice(2, 6)}` : baseId, existingIds);
   return {
     id,
     key: newFieldKey(),
-    label: type === 'phone' ? 'Phone number' : type === 'url' ? 'Website' : type === 'date' ? 'Date' : type === 'email' ? 'Email' : 'New field',
+    label: type === 'phone' ? 'Phone number' : type === 'url' ? 'Website' : type === 'date' ? 'Date' : type === 'email' ? 'Email' : type === 'number' ? 'Number' : 'New field',
     type,
     required: false,
     placeholder: type === 'phone' ? '(555) 123-4567' : type === 'email' ? 'you@company.com' : type === 'url' ? 'https://' : '',
@@ -249,42 +252,6 @@ function withFormDefaults(def: FormDefinition): FormDefinition {
     maxSubmissionsPerHour: def.maxSubmissionsPerHour ?? DEFAULT_MAX_SUBMISSIONS_PER_HOUR,
     redirectUrl: def.redirectUrl || undefined,
   };
-}
-
-function asComparableValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join('|');
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (value == null) return '';
-  return String(value).trim();
-}
-
-function conditionPasses(condition: FormFieldCondition, answers: Record<string, unknown>): boolean {
-  const left = answers[condition.fieldId];
-  const right = condition.value;
-
-  switch (condition.operator) {
-    case 'is_truthy':
-      if (Array.isArray(left)) return left.length > 0;
-      if (typeof left === 'string') return left.trim().length > 0;
-      return !!left;
-    case 'is_falsy':
-      if (Array.isArray(left)) return left.length === 0;
-      if (typeof left === 'string') return left.trim().length === 0;
-      return !left;
-    case 'includes':
-      if (Array.isArray(left)) return left.map((v) => String(v)).includes(String(right ?? ''));
-      return asComparableValue(left).includes(String(right ?? ''));
-    case 'not_equals':
-      return asComparableValue(left) !== asComparableValue(right);
-    case 'equals':
-    default:
-      return asComparableValue(left) === asComparableValue(right);
-  }
-}
-
-function conditionsPass(conditions: FormFieldCondition[] | undefined, answers: Record<string, unknown>): boolean {
-  if (!conditions || conditions.length === 0) return false;
-  return conditions.every((c) => conditionPasses(c, answers));
 }
 
 function parseLines(value: string): string[] {
@@ -603,10 +570,7 @@ export function FormBuilderManager({
   };
 
   const visiblePreviewFields = useMemo(() => {
-    return draft.fields.filter((field) => {
-      if (!field.showWhen || field.showWhen.length === 0) return true;
-      return conditionsPass(field.showWhen, previewAnswers);
-    });
+    return draft.fields.filter((field) => fieldIsVisible(field, previewAnswers));
   }, [draft.fields, previewAnswers]);
 
   const cfg = formsConfig.data;
@@ -772,7 +736,7 @@ export function FormBuilderManager({
                 {draft.title.trim() ? <h3 className="text-lg font-semibold text-gray-900">{draft.title}</h3> : null}
                 {draft.description && <p className="text-sm text-gray-600">{draft.description}</p>}
                 {visiblePreviewFields.map((field) => {
-                  const required = !!field.required || conditionsPass(field.requiredWhen, previewAnswers);
+                  const required = fieldIsRequired(field, previewAnswers);
                   return (
                     <div key={field.key ?? field.id} className="space-y-1">
                       <div className="text-sm font-medium text-gray-800">{field.label}{required ? ' *' : ''}</div>
@@ -1600,6 +1564,58 @@ export function FormBuilderManager({
   );
 }
 
+function isNumericOperator(operator: FormFieldCondition['operator']): boolean {
+  return operator === 'gt' || operator === 'gte' || operator === 'lt' || operator === 'lte';
+}
+
+function conditionValueFromInput(raw: string, numeric: boolean): string | number {
+  if (!numeric) return raw;
+  if (raw.trim() === '') return '';
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : raw;
+}
+
+function ConditionValueInput({
+  condition,
+  sourceField,
+  onChange,
+}: {
+  condition: FormFieldCondition;
+  sourceField: FormField | undefined;
+  onChange: (value: string | number) => void;
+}) {
+  const options = sourceField?.options ?? [];
+  const isChoice =
+    !!sourceField &&
+    (sourceField.type === 'select' || sourceField.type === 'radio' || sourceField.type === 'checkbox') &&
+    options.length > 0;
+  const numeric = isNumericOperator(condition.operator) || sourceField?.type === 'number';
+  const current = condition.value == null ? '' : String(condition.value);
+
+  if (isChoice && !isNumericOperator(condition.operator)) {
+    const known = options.some((o) => o.value === current);
+    return (
+      <Select value={current} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Select a value</option>
+        {!known && current ? <option value={current}>{current}</option> : null}
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>{o.label || o.value}</option>
+        ))}
+      </Select>
+    );
+  }
+
+  return (
+    <Input
+      type={numeric ? 'number' : 'text'}
+      step={numeric && sourceField?.validation?.step != null ? sourceField.validation.step : numeric ? 'any' : undefined}
+      value={current}
+      onChange={(e) => onChange(conditionValueFromInput(e.target.value, numeric))}
+      placeholder={numeric ? 'Number' : 'Comparison value'}
+    />
+  );
+}
+
 function ConditionEditor({
   title,
   conditions,
@@ -1615,7 +1631,8 @@ function ConditionEditor({
     <div className="space-y-2 rounded-lg border border-gray-200 p-3">
       <div className="text-[11px] uppercase tracking-wider text-gray-500 font-bold">{title}</div>
       {conditions.map((cond, idx) => {
-        const operatorNeedsValue = cond.operator === 'equals' || cond.operator === 'not_equals' || cond.operator === 'includes';
+        const sourceField = fields.find((f) => f.id === cond.fieldId);
+        const operatorNeedsValue = conditionOperatorNeedsValue(cond.operator);
         return (
           <div key={`${cond.fieldId}_${idx}`} className="grid grid-cols-1 gap-2">
             <Select
@@ -1635,17 +1652,17 @@ function ConditionEditor({
                 onChange(conditions.map((c, i) => (i === idx ? { ...c, operator: e.target.value as FormFieldCondition['operator'] } : c)))
               }
             >
-              {OPERATORS.map((op) => (
-                <option key={op} value={op}>{op}</option>
+              {FORM_CONDITION_OPERATORS.map((op) => (
+                <option key={op} value={op}>{CONDITION_OPERATOR_LABELS[op]}</option>
               ))}
             </Select>
             {operatorNeedsValue && (
-              <Input
-                value={cond.value == null ? '' : String(cond.value)}
-                onChange={(e) =>
-                  onChange(conditions.map((c, i) => (i === idx ? { ...c, value: e.target.value } : c)))
+              <ConditionValueInput
+                condition={cond}
+                sourceField={sourceField}
+                onChange={(value) =>
+                  onChange(conditions.map((c, i) => (i === idx ? { ...c, value } : c)))
                 }
-                placeholder="Comparison value"
               />
             )}
             <Button

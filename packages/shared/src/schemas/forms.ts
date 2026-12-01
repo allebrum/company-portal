@@ -26,6 +26,10 @@ export const FORM_CONDITION_OPERATORS = [
   'includes',
   'is_truthy',
   'is_falsy',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
 ] as const;
 export type FormConditionOperator = (typeof FORM_CONDITION_OPERATORS)[number];
 

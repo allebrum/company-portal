@@ -140,6 +140,14 @@ const EMBED_JS = String.raw`(() => {
     return String(value).trim();
   }
 
+  function parseConditionNumber(value) {
+    if (value == null || value === '') return null;
+    if (typeof value === 'boolean' || Array.isArray(value)) return null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    var n = Number(String(value).trim());
+    return Number.isFinite(n) ? n : null;
+  }
+
   function conditionPasses(condition, answers) {
     const left = answers[condition.fieldId];
     const right = condition.value;
@@ -159,6 +167,18 @@ const EMBED_JS = String.raw`(() => {
       }
       case 'not_equals':
         return String(comparableValue(left)) !== String(comparableValue(right));
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte': {
+        const l = parseConditionNumber(left);
+        const r = parseConditionNumber(right);
+        if (l == null || r == null) return false;
+        if (condition.operator === 'gt') return l > r;
+        if (condition.operator === 'gte') return l >= r;
+        if (condition.operator === 'lt') return l < r;
+        return l <= r;
+      }
       case 'equals':
       default:
         return String(comparableValue(left)) === String(comparableValue(right));
